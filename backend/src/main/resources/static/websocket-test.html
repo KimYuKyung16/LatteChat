@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <title>채팅 요청 & 수락 테스트</title>
+  <script src="https://cdn.jsdelivr.net/npm/sockjs-client@1/dist/sockjs.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/stompjs@2.3.3/lib/stomp.min.js"></script>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; }
+    input, select, button { margin: 5px 0; padding: 5px; width: 300px; }
+    #chatLog { border: 1px solid #ccc; height: 200px; overflow-y: scroll; padding: 5px; margin-top: 10px; }
+  </style>
+</head>
+<body>
+
+<h2>채팅 요청 & 수락 & 메시지 테스트</h2>
+
+<label for="tokenInput">JWT 토큰 입력:</label><br />
+<input type="text" id="tokenInput" placeholder="토큰 입력" /><br />
+
+<label for="modeSelect">모드 선택:</label><br />
+<select id="modeSelect">
+  <option value="sender">Sender (요청자)</option>
+  <option value="receiver">Receiver (수신자)</option>
+</select><br />
+
+<label for="userIdInput">내 사용자 ID 입력:</label><br />
+<input type="text" id="userIdInput" placeholder="ex) 100 (숫자)" /><br />
+
+<label for="targetIdInput">상대방 사용자 ID 입력:</label><br />
+<input type="text" id="targetIdInput" placeholder="ex) 200 (숫자)" /><br />
+
+<button onclick="connect()">연결하기</button><br />
+
+<p id="status">상태: 연결 안 됨</p>
+
+<hr />
+
+<button onclick="sendChatRequest()">채팅 요청 보내기</button>
+<button onclick="acceptChat()">채팅 수락하기</button><br />
+
+<input type="text" id="messageInput" placeholder="메시지 입력" style="width: 500px;" />
+<button onclick="sendMessage()">메시지 보내기</button>
+
+<div id="chatLog"></div>
+
+<script>
+  let stompClient = null;
+  let chatRoomId = null;
+
+  function log(text) {
+    const logDiv = document.getElementById('chatLog');
+    logDiv.innerHTML += text + '<br />';
+    logDiv.scrollTop = logDiv.scrollHeight;
+  }
+  let token = null; // 전역변수로 선언
+  function connect() {
+    token = document.getElementById('tokenInput').value.trim();
+    const mode = document.getElementById('modeSelect').value;
+    const userId = document.getElementById('userIdInput').value.trim();
+
+    if (!token || !userId) {
+      alert('토큰과 사용자 ID를 입력하세요');
+      return;
+    }
+
+    const socket = new SockJS('http://15.165.203.199:8080/connection');
+    stompClient = Stomp.over(socket);
+
+    stompClient.connect(
+        { Authorization: 'Bearer ' + token },
+        function (frame) {
+          document.getElementById('status').innerText = '상태: 연결 성공 (' + mode + ')';
+          log('[연결 성공] ' + frame);
+
+          // 각 사용자 채팅방 구독 (채팅 요청, 수락, 메시지)
+          if (mode === 'sender') {
+            // sender는 채팅방 구독 후 메시지 받기 (나중에 채팅방 생성되면 subscribe)
+          } else {
+            // receiver는 수신자 ID 별로 알림 구독
+            stompClient.subscribe('/sub/chat/request/' + userId, function (msg) {
+              const body = JSON.parse(msg.body);
+              chatRoomId = body.chatRoomId;
+              log('[채팅 요청 알림] ' + JSON.stringify(body));
+              // 요청 오면 자동 수락 버튼 활성화 (필요시)
+            });
+            stompClient.subscribe('/sub/chat/accept/' + userId, function (msg) {
+              const body = JSON.parse(msg.body);
+              log('[채팅 수락 알림] ' + JSON.stringify(body));
+              chatRoomId = body.chatRoomId; // 수락된 채팅방 ID 저장
+            });
+          }
+        },
+        function (error) {
+          document.getElementById('status').innerText = '상태: 연결 실패';
+          log('[연결 실패] ' + error);
+        }
+    );
+  }
+
+  function sendChatRequest() {
+    if (!stompClient || !stompClient.connected) {
+      alert('연결 먼저 해주세요');
+      return;
+    }
+    const senderId = document.getElementById('userIdInput').value.trim();
+    const receiverId = document.getElementById('targetIdInput').value.trim();
+
+    if (!senderId || !receiverId) {
+      alert('내 ID와 상대방 ID를 모두 입력하세요');
+      return;
+    }
+
+    const requestDto = { senderId: senderId, receiverId: receiverId };
+    const headers = {
+      Authorization: 'Bearer ' + token
+    };
+    stompClient.send('/pub/chat/request', headers, JSON.stringify(requestDto));
+    log('[채팅 요청 보냄] ' + JSON.stringify(requestDto));
+  }
+
+  function acceptChat() {
+    if (!stompClient || !stompClient.connected) {
+      alert('연결 먼저 해주세요');
+      return;
+    }
+    if (!chatRoomId) {
+      alert('수락할 채팅방 ID가 없습니다.');
+      return;
+    }
+
+    const receiverId = document.getElementById('userIdInput').value.trim();
+    const acceptDto = { chatRoomId: chatRoomId, senderId: receiverId, receiverId: receiverId };
+    stompClient.send('/pub/chat/accept', {}, JSON.stringify(acceptDto));
+    log('[채팅 수락 보냄] ' + JSON.stringify(acceptDto));
+  }
+
+  function sendMessage() {
+    if (!stompClient || !stompClient.connected) {
+      alert('연결 먼저 해주세요');
+      return;
+    }
+    if (!chatRoomId) {
+      alert('채팅방 ID가 없습니다.');
+      return;
+    }
+    const senderId = document.getElementById('userIdInput').value.trim();
+    const message = document.getElementById('messageInput').value.trim();
+
+    if (!message) {
+      alert('메시지를 입력하세요');
+      return;
+    }
+
+    const messageDto = {
+      chatRoomId: chatRoomId,
+      senderId: senderId,
+      message: message,
+      messageType: 'MESSAGE'  // enum MessageType 중 MESSAGE 값 맞춰서 사용
+    };
+
+    stompClient.send('/pub/chat/message', {}, JSON.stringify(messageDto));
+    log('[메시지 보냄] ' + JSON.stringify(messageDto));
+    document.getElementById('messageInput').value = '';
+  }
+
+  // 채팅방 메시지 구독 함수 - 채팅방이 생성된 후 호출 필요
+  function subscribeChatRoom(roomId) {
+    if (stompClient && stompClient.connected) {
+      stompClient.subscribe('/sub/chat/room/' + roomId, function (msg) {
+        const body = JSON.parse(msg.body);
+        log('[채팅 메시지] ' + JSON.stringify(body));
+      });
+      log('채팅방 ' + roomId + ' 구독 시작');
+    }
+  }
+
+</script>
+
+</body>
+</html>
